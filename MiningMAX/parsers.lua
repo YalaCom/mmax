@@ -183,7 +183,7 @@ function P.houseEntries(text,style)
     for line in text:gmatch('[^\r\n]+') do
         if index==-1 then header=columns(line) end
         local cells=columns(line)
-        local house=P.house(line)
+        local house=P.house(cells[1]) or tonumber(cells[1]:match('^%b[]%s*(%d+)$')) or P.house(line)
         local skip=P.absence(line)
         if header and index>=0 then
             for k,head in ipairs(header) do
@@ -230,6 +230,11 @@ function P.balance(s,coin)
             if not a then a=tail:match('^([%d%.,]+)') end
         end
     end
+    if a and not b then
+        local low=P.lower(s)
+        b=s:match('%f[%a]'..coin..'%f[%A]%s*/%s*([%d%.,]+)%s*'..coin..'%f[%A]')
+            or low:match('лимит%s*[:=]?%s*([%d%.,]+)%s*'..coin:lower()..'%f[%A]')
+    end
     local held,cap=P.number(a),P.number(b)
     if not P.finite(held,0,1e7) or (b and not P.finite(cap,1e-8,1e7)) then return nil end
     if cap and held>cap+1e-9 then return nil end
@@ -244,7 +249,7 @@ function P.card(line)
     if (not b and low:find('%f[%a]btc%f[%A]')) or (not a and low:find('%f[%a]asc%f[%A]')) then return nil end
     local isAsic=low:find('asic',1,true) or low:find('асик',1,true) or (b and a)
     local kind=isAsic and 'ASIC' or b and 'GPU' or 'ASC'
-    local lvl=low:match('(%d+)%s*ур') or low:match('(%d+)%s*lvl') or low:match('lvl%.?%s*[:#]?%s*(%d+)') or low:match('ур%.%s*(%d+)') or low:match('уровень%s*[:#]?%s*(%d+)') or low:match('asic%s*№?%s*(%d+)')
+    local lvl=low:match('уровень производительности%s*[:#]?%s*(%d+)') or low:match('(%d+)%s*ур') or low:match('(%d+)%s*lvl') or low:match('lvl%.?%s*[:#]?%s*(%d+)') or low:match('ур%.%s*(%d+)') or low:match('уровень%s*[:#]?%s*(%d+)') or low:match('asic%s*№?%s*(%d+)')
         or low:match('асик%s*№?%s*(%d+)') or low:match('gpu%s*(%d+)') or low:match('[ba][ts]c%s+(%d+)%s*$')
     if not lvl then lvl=low:match('[ba][ts]c%s+(%d+)%s+') end
     lvl=tonumber(lvl)
@@ -253,7 +258,21 @@ function P.card(line)
     local active
     if paused then active=false elseif low:find('работает',1,true) or low:find('запущен') or low:find('включен') or low:find('включён') or low:find('активн') or low:find('в работе') then active=true end
     local rack,slot=P.slot(s)
-    return {kind=kind,level=lvl,active=active,cooling=P.cool(s),rack=rack,slot=slot,
+    local cool=P.cool(s)
+    if not cool and not low:find('%%') then
+        local last=low:match('%d+%s*уровень%s+([%d%.,]+)%s*$') or low:match('%d+%s*ур%.%s+([%d%.,]+)%s*$')
+            or low:match('%d+%s*уровень%s+([%d%.,]+)%s*\t')
+        if last then
+            local value=P.number(last)
+            if P.finite(value,0,100) then cool=value end
+        end
+    end
+    -- A level is a speed grade. Only a separate storage marker suggests more room.
+    local upgraded
+    if low:find('хранилище не улучш') or low:find('без улучшения хранилища') or low:find('обычное хранилище') then upgraded=false
+    elseif low:find('улучшен[а-я]* хранилищ') or low:find('хранилище%s*:?%s*улучшен') or low:find('увеличен[а-я]* хранилищ')
+        or low:find('видеокарта%s*%(%+1%)') or low:find('gpu%s*%(%+1%)') or low:find('video card%s*%(%+1%)') then upgraded=true end
+    return {kind=kind,level=lvl,active=active,cooling=cool,rack=rack,slot=slot,upgraded=upgraded,
         btc=b,asc=a,btcCap=bc,ascCap=ac,coin=b and 'BTC' or 'ASC',held=b or a,cap=b and bc or (not b and ac or nil)}
 end
 function P.withdrawal(text)

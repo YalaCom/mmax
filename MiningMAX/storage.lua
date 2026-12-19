@@ -96,6 +96,8 @@ local function profile(t)
             if type(v)~='number' or v<=0 or v>1e4 then r[field][lv]=nil end
         end
     end
+    if r.gpu10Cap~=12 and r.gpu10Cap~=24 then r.gpu10Cap=nil end
+    if r.cadence~=1 and r.cadence~=3 and r.cadence~=6 and r.cadence~=12 then r.cadence=0 end
     r.day=r.day==5 and 5 or 0
     local points={}
     for _,q in ipairs(r.points) do

@@ -100,16 +100,19 @@ function A.payment(coin,value)
     end
     return false
 end
--- Use stable identifiers only when the game supplied rack and shelf numbers.
+-- A shelf is stable only when its address is unique within this house.
 function A.keyCards(row)
     local seen={}
-    for i,c in ipairs(row.cards) do
-        local key=(c.rack or 'u')..'-'..(c.slot or i)
-        seen[key]=(seen[key] or 0)+1
-        if seen[key]>1 or not c.rack or not c.slot then
-            key='pos-'..i
-            c.inferred=true
+    for _,c in ipairs(row.cards) do
+        if c.slot then
+            local k=(c.rack or 'shelf')..'-'..c.slot
+            seen[k]=(seen[k] or 0)+1
         end
+    end
+    for i,c in ipairs(row.cards) do
+        local key=(c.rack or 'shelf')..'-'..(c.slot or i)
+        c.inferred=not c.slot or seen[key]~=1
+        if c.inferred then key='pos-'..i end
         local signature=c.kind..'-'..c.level
         c.key=key..'-'..signature
         c.position=key
@@ -153,7 +156,7 @@ function A.snapshot(result)
                     end
                 end
             end
-            h.recent[c.position]={key=key,at=at,cap=c.btcCap,btc=c.btc,asc=c.asc,cooling=c.cooling,active=c.active,price=result.price,speed=row.speed}
+            h.recent[c.position]={key=key,at=at,upgraded=c.upgraded,cap=c.btcCap,btc=c.btc,asc=c.asc,cooling=c.cooling,active=c.active,price=result.price,speed=row.speed}
             b=b+(c.btc or 0);a=a+(c.asc or 0)
         end
         row.sampleTime=at
@@ -169,10 +172,10 @@ function A.view(rows,tag)
     p.fallback=A.utils.defaultHouseSpeed();p.threshold=A.saved.warningAt
     local cached=A.cache
     if cached and cached.rows==rows and cached.tag==tag and cached.tm==tm then return cached.t end
-    local t=M.compute(rows,p,tm)
+    local t=M.compute(rows,p,tm,{trace=tag=='scan'})
     t.server=A.key;t.time=tm
     if tag=='scan' and A.snap and ((A.snap.unknown or 0)>0 or A.snap.time>tm or tm-A.snap.time>1800 or A.snap.dirty==true) then
-        t.partial=true; t.net=nil
+        t.partial=true; t.net=nil;t.plan.trace=nil
         t.stale=A.snap.time>tm or tm-A.snap.time>1800 or A.snap.dirty==true
     end
     A.cache={rows=rows,tm=tm,tag=tag,t=t}
@@ -180,6 +183,24 @@ function A.view(rows,tag)
 end
 function A.summary()
     return A.view(A.snap and A.snap.rows or A.empty,'scan')
+end
+-- Both models share one timestamp, price, rates, expenses and set of houses.
+-- Changing this preference never starts a withdrawal.
+function A.income()
+    local base=A.summary()
+    local n=A.p.cadence or 0
+    if base.daily and base.daily.cadence==n then return base.daily end
+    local opt={trace=true,ignoreStorage=n==0,collect=n>0 and n or nil}
+    local result=M.compute(A.snap and A.snap.rows or A.empty,A.p,base.time,opt)
+    if base.partial then result.partial=true;result.net=nil;result.plan.trace=nil end
+    result.stale=base.stale
+    result.cadence=n
+    result.schedule=n==0 and 'ןנט סבמנו גמגנולÿ' or 'ןנט סבמנו ךאזהûו '..n..' ק'
+    if n==1 then result.schedule='ןנט סבמנו ךאזהûי קאס' end
+    result.byHouse={}
+    for _,r in ipairs(result.rows) do result.byHouse[r.id]=r end
+    base.daily=result
+    return result
 end
 function A.localFarm(title,raw)
     local house=P.house(title)
@@ -203,14 +224,16 @@ function A.recent()
     local db=A.db
     local prev=A.recentCache
     if prev and prev.db==db and prev.rev==db.revision and prev.at==tm then return prev end
-    local r={at=tm,db=db,rev=db.revision,count=0,btc=0,asc=0}
+    local r={at=tm,db=db,rev=db.revision,count=0,btc=0,asc=0,cash=0}
     for _,e in ipairs(db.events) do
         if e.kind=='payment' and e.at>tm-86400 and e.at<=tm then
             local k=e.coin:lower()
             r[k]=r[k]+e.value
+            if e.cash then r.cash=r.cash+e.cash else r.unpriced=true end
             r.count=r.count+1
         end
     end
+    if r.unpriced or r.count==0 then r.cash=nil end
     A.recentCache=r
     return r
 end

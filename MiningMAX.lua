@@ -1,15 +1,15 @@
 script_author('JustFedot')
 script_name('MiningMAX')
-script_version('5.0.0')
+script_version('6.0.0')
 -- Original author: JustFedot. Interface revision: @exquown.
 
 -- Load the native dependencies once. Keep the error visible even before spawning.
 local function bootFailure(part,err)
-    print('[MiningMAX 5 / load] '..part..' - '..tostring(err))
+    print('[MiningMAX 6 / load] '..part..' - '..tostring(err))
     function main()
         if not (isSampAvailable and sampAddChatMessage) then return end
         repeat wait(200) until isSampAvailable()
-        sampAddChatMessage('{FFF0B3}MiningMAX 5 {FFFFFF}Не загружен. Проверьте '..part..' и moonloader.log.',-1)
+        sampAddChatMessage('{FFF0B3}MiningMAX 6 {FFFFFF}Не загружен. Проверьте '..part..' и moonloader.log.',-1)
     end
 end
 local ok,err=pcall(require,'moonloader')
@@ -116,7 +116,7 @@ local cfg = {
     on = true,
     coolantPercents = 50,
     multiply = 1,
-    theme = 2
+    theme = 1
 }
 local legacy=getWorkingDirectory()..'\\config\\[JF, F] Mining Tools [Fixed]\\config.json'
 local configPath=getWorkingDirectory()..'\\config\\MiningMAX\\config.json'
@@ -139,7 +139,7 @@ cfg.theme=tonumber(cfg.theme)==2 and 2 or 1
 A.saved.warningAt=P.finite(A.saved.warningAt,1,99) and A.saved.warningAt or 30
 local function save()
     for k,v in pairs(cfg) do A.saved[k]=v end
-    A.saved.miningMaxVersion=5
+    A.saved.miningMaxVersion=6
     local ok,wrote=pcall(A.store.save,configPath,A.saved)
     if not ok or not wrote then
         A.cfgWarning=true
@@ -154,7 +154,18 @@ function A.theme(n)
 end
 local utils={}
 function utils.addChat(s)
-    if type(s)=='string' then sampAddChatMessage('{64B5FF}MiningMAX  {F5F5F7}'..s,-1) end
+    if type(s)~='string' then return end
+    -- SA-MP chat buffers are byte-limited. Split at words before sending locally.
+    local prefix='{B5ACFF}MiningMAX  {F5F5F7}'
+    local limit=143-#prefix
+    while #s>limit do
+        local head=s:sub(1,limit)
+        local k=head:match('^.*()  |  ') or head:match('^.*() ') or limit+1
+        if k<2 then k=limit+1 end
+        sampAddChatMessage(prefix..s:sub(1,k-1),-1)
+        s=s:sub(k):gsub('^%s*|?%s*','')
+    end
+    if #s>0 then sampAddChatMessage(prefix..s,-1) end
 end
 function utils.defaultHouseSpeed()
     return ({1,1.5,2,3})[cfg.multiply] or 1

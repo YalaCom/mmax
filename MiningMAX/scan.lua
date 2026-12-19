@@ -30,6 +30,7 @@ local function coins(obj,k)
 end
 local function report(r)
     local t=A.summary()
+    local day=A.income()
     local skipped=r.empty+r.basement
     local notes={}
     if skipped>0 then notes[#notes+1]='пропущено '..skipped..' (без подвала '..r.basement..')' end
@@ -41,7 +42,8 @@ local function report(r)
         local pair={}
         if journal.btc>0 then pair[#pair+1]=fmt(journal.btc,8)..' BTC' end
         if journal.asc>0 then pair[#pair+1]=fmt(journal.asc,8)..' ASC' end
-        A.say('Собрано за последние 24 ч по журналу  {66DFA5}'..table.concat(pair,' + '))
+        local value=journal.cash and ('  |  По курсам сбора '..money(journal.cash)) or ''
+        A.say('Выплаты за 24 ч  {66DFA5}'..table.concat(pair,' + ')..'{FFFFFF}'..value)
     end
     if t.n==0 then
         A.say(t.partial and 'Нет полных данных. Повторите /mstats.' or 'Нет ферм с картами. Прогноз добычи за 24 ч равен нулю.')
@@ -55,41 +57,45 @@ local function report(r)
         info[#info+1]=quote and ('BTC '..quote..suffix) or 'Нет курса BTC'
     end
     if ready~='' then info[#info+1]='На полках '..ready end
+    if t.gpu10>0 then info[#info+1]='GPU 10 ур. '..t.gpu10 end
     if t.low>0 then info[#info+1]='Мало ОЖ '..t.low end
     if #info>0 then A.say(table.concat(info,'  |  ')) end
     if t.partial then
         local part,n=0,0
-        for _,h in ipairs(t.rows) do
+        for _,h in ipairs(day.rows) do
             local known=M.total(h,'gross')
             if known then part=part+known;n=n+1 end
         end
-        if n>0 then A.say('Прогноз только по проверенным фермам ('..n..') без сбора  ~'..money(part)..' за 24 ч до расходов') end
+        if n>0 then A.say('Прогноз только по проверенным фермам ('..n..') '..day.schedule..'  ~'..money(part)..' за 24 ч до расходов') end
         A.say('{FFC472}Данные неполные. Общий прогноз скрыт. Проверьте раздел «Сигналы» в /mmax.')
         return
     end
-    local gross=M.total(t,'gross')
-    local gain=coins(t,'gain')
+    local gross=M.total(day,'gross')
+    local gain=coins(day,'gain')
     if gross then
-        local msg='Прогноз на 24 ч без сбора  {66DFA5}~'..money(gross)..'{FFFFFF} до расходов'
-        if #msg+#gain>110 then A.say(msg);A.say('Добыча за 24 ч  '..gain) else A.say(msg..'  |  '..gain) end
-        local extra={}
-        if t.net then extra[#extra+1]='После расходов ~'..money(t.net) end
-        if t.fill and t.fill<24 then
-            local peak=M.compute(r.rows,A.p,t.time,{ignoreStorage=true})
-            local high=M.total(peak,'gross')
-            if high and high>gross+.5 then extra[#extra+1]='Если освобождать полки ~'..money(high)..' до расходов' end
-        end
-        if #extra>0 then A.say(table.concat(extra,'  |  ')) end
+        A.say('Прогноз за 24 ч '..day.schedule..'  {69E4B7}~'..money(gross)..'{FFFFFF} до расходов')
+        if gain~='' then A.say('Добыча  '..gain..(day.net and '  |  После расходов ~'..money(day.net) or '')) end
     else
-        local missing=t.issue or 'проверьте настройки'
-        if gain~='' then A.say('Прогноз на 24 ч без сбора, по известным данным  '..gain) end
+        if gain~='' then A.say('За 24 ч '..day.schedule..', известная часть  '..gain) end
         local known={}
         for _,k in ipairs({'btc','asc'}) do
-            local part=M.value(t[k],'gross')
+            local part=M.value(day[k],'gross')
             if part and part>0 then known[#known+1]=k:upper()..' ~'..money(part) end
         end
-        A.say((#known>0 and 'До расходов  '..table.concat(known,' + ')..'  |  ' or '')..'Нет полной суммы. '..missing..'  /mmax')
+        A.say((#known>0 and 'До расходов  '..table.concat(known,' + ')..'  |  ' or '')..'Нет полной суммы. '..(day.issue or 'Проверьте параметры')..'  /mmax')
     end
+    local without=M.total(t,'gross')
+    if without and (not gross or math.abs(gross-without)>.5) then
+        local m=t.fill and math.floor(t.fill*60+.5)
+        local limit=m and (m==0 and 'Есть полные полки' or string.format('Первый лимит через %d ч %02d мин',math.floor(m/60),m%60))
+        A.say('Без сбора за 24 ч  ~'..money(without)..' до расходов'..(limit and '  |  '..limit or ''))
+    end
+    local details={}
+    if day.measured then details[#details+1]='По замерам '..day.measured..' из '..#r.rows..' ферм'
+    elseif t.plan.k then details[#details+1]='Коэф. x'..fmt(t.plan.k,4)..' ('..t.plan.source..')' end
+    if t.auto10>0 then details[#details+1]='Лимит 12 BTC принят для '..t.auto10..' GPU 10. Уточнить в /mmax'
+    elseif t.gpu10>0 then details[#details+1]='GPU 10 с лимитом от 24 BTC по расчёту '..t.large10 end
+    if #details>0 then A.say(table.concat(details,'  |  ')) end
 end
 local function reset()
     s.stage=nil;s.send=nil;s.current=nil;s.requested=false;s.phone=nil;s.nextAt=nil;s.stopList=nil

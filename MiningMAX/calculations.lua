@@ -48,10 +48,22 @@ end
 -- Accepted observations belong to one house in one session, never to the global
 -- market. Unreported boosts are included in observed speed. Do not apply twice.
 local function configSignature(row,p,h)
-    local r={p.ratesVersion or 0,row.speed or h.speed or p.fallback or 1,p.minutes or 10,p.online or 0,h.extra or 1,
+    local r={p.ratesVersion or 0,p.gpu10Cap or 0,row.speed or h.speed or p.fallback or 1,p.minutes or 10,p.online or 0,h.extra or 1,
         h.onBonus or 0,h.promo or 1,h.untilTime or 0,h.kitOn or 0,h.kitOff or 0,
         h.architect and 1 or 0,h.upgraded and 1 or 0,h.stack and 1 or 0,h.power==false and 0 or 1}
     return table.concat(r,'/')
+end
+local function gpuLimit(c,h,p,architect,stack)
+    local limit,why,assumed=12,'базовая оценка',true
+    if c.upgraded~=nil then
+        limit,why=c.upgraded and 24 or 12,'по типу хранилища'
+    elseif h.upgraded then
+        limit,why,assumed=24,'настройка дома',false
+    elseif c.level==10 and (p.gpu10Cap==12 or p.gpu10Cap==24) then
+        limit,why,assumed=p.gpu10Cap,'профиль GPU 10',false
+    end
+    if architect and stack then limit=limit*1.5;why='набор +50%' end
+    return limit,why,assumed
 end
 function M.observe(row,old,p,now,price,previous,dirty)
     row.measure=nil
@@ -64,13 +76,13 @@ function M.observe(row,old,p,now,price,previous,dirty)
     local observations={}
     for _,c in ipairs(row.cards) do
         local a=c.previous
-        if c.kind=='GPU' and c.active and a and a.active and c.slot and c.rack and not c.inferred and a.key==c.key
+        if c.kind=='GPU' and c.active and a and a.active and c.slot and not c.inferred and a.upgraded==c.upgraded and a.key==c.key
           and a.at==old.sampleTime and num(a.btc) and num(c.btc) and c.btc>a.btc and num(a.cooling)
           and pos(c.cooling) and c.cooling<=a.cooling and not (c.btcCap and a.cap and c.btcCap~=a.cap) then
             local dt=now-a.at
             local n=math.floor(dt/step+.5)
             local custom=(h.slots or {})[c.key] or {}
-            local cap=c.btcCap or custom.btcCap or h.GPUbtc or ((h.upgraded and 24 or 12)*(h.architect and h.stack and 1.5 or 1))
+            local cap=c.btcCap or custom.btcCap or h.GPUbtc or gpuLimit(c,h,p,h.architect,h.stack)
             local base=M.base(c,'btc',p)
             local drain=custom.drain or (h.drain or .462)*(h.architect and .8 or 1)
             local spent=a.cooling-c.cooling
@@ -114,6 +126,7 @@ function M.plan(p,now,opt)
     if method=='game' and M.price(p.btc,now)~=price then k,source,method=M.market(price,nil) end
     if num(opt.k,.001,2.4) then k=opt.k; source='сценарий';method='scenario' end
     local plan={unit='h',confidence='estimate',ticks={},price=price,asc=asc,k=k,source=source,method=method,hours=hours,step=step,now=now,options=opt}
+    if opt.trace then plan.trace={[0]=0} end
     for sec=first,hours*3600+1e-6,step do
         local h=sec/3600
         local tick={h=h,btc=price,asc=asc,k=k,online=((sec-1)%86400)<online*3600}
@@ -145,14 +158,13 @@ function M.card(c,coin,row,p,h,plan)
         cap=num(custom[coin..'Cap'],.000001,1e7) or num(h[c.kind..coin],.000001,1e7)
         capSource='вручную'
     end
+    local assumed=false
     if not cap and c.kind=='GPU' and coin=='btc' then
-        cap=h.upgraded and 24 or 12
-        capSource='обычная карта, допущение'
-        if architect and (h.stack or opt.stack) then cap=cap*1.5;capSource='сценарий +50%' end
+        cap,capSource,assumed=gpuLimit(c,h,p,architect,h.stack or opt.stack)
     end
     if cap and held and held>cap+1e-8 then
         if c.kind=='GPU' and capSource~='диалог' and capSource~='вручную' and held<=36 then
-            cap=held<=24 and 24 or 36;capSource='оценка по остатку'
+            cap=held<=24 and 24 or 36;capSource='оценка по остатку';assumed=true
         else cap=nil;capSource='лимит меньше запаса' end
     end
     local speed=num(row.speed,0.01,10) or num(h.speed,.01,10) or num(p.fallback,.01,10) or 1
@@ -162,13 +174,13 @@ function M.card(c,coin,row,p,h,plan)
     local power=h.power~=false and h.balance~=0
     local daily=num(h.electric) or num(row.dailyBill) or num(p.defaultElectric)
     local powerHours=num(h.balance) and pos(daily) and h.balance/daily*24 or nil
-    local z={used=0,confidence='estimate',unit=coin:upper(),at=plan.now,coin=coin,held=held,cap=cap,capSource=capSource,base=base,speed=speed,drain=drain,
+    local z={used=0,confidence='estimate',unit=coin:upper(),at=plan.now,coin=coin,held=held,cap=cap,capSource=capSource,assumed=assumed,base=base,speed=speed,drain=drain,
         powerHours=powerHours,coolHours=cooling and cooling/drain,service=cooling and math.max(0,cooling-(p.threshold or 50))/drain,
         potential=base and base*speed,active=c.active,manual=custom.drain~=nil}
     -- Daily production is independent of collection schedules. Preserve the
     -- real balance/cap in the return value, but do not constrain accrual by them.
     local productive=opt.ignoreStorage==true
-    if productive then held=held or 0;cap=math.huge end
+    if productive then cap=math.huge end
     if not power then z.reason='Нет питания'
     elseif c.active==false then z.reason='На паузе'
     elseif cooling==0 then z.reason='Нет жидкости'
@@ -186,9 +198,9 @@ function M.card(c,coin,row,p,h,plan)
         return z
     end
     local observation=row.measure
-    local useMeasured=observation and c.kind=='GPU' and coin=='btc' and plan.method=='estimate'
+    local useMeasured=observation and c.kind=='GPU' and coin=='btc' and plan.k and plan.method~='scenario'
         and observation.price==plan.price and observation.at<=plan.now and plan.now-observation.at<=1800
-        and not opt.ignoreMeasured and row.signature==configSignature(row,p,h)
+        and not opt.ignoreMeasured and opt.architect==nil and opt.stack==nil and not opt.price and row.signature==configSignature(row,p,h)
         and not row.partial and not row.conflict and not c.simulated
     local amount,gain,gross,loss=held,0,0,0
     local priced,known,lossKnown=true,true,true
@@ -204,7 +216,7 @@ function M.card(c,coin,row,p,h,plan)
         local bonusFactor=1+((bonus or 0)+(kit or 0))/100
         local action=num(opt.promo,.01,10) or ((campaign and num(h.untilTime) and plan.now+t.h*3600<=h.untilTime) and campaign or 1)
         local rate=mult and base*speed*mult*bonusFactor*action*discount
-        if useMeasured and not campaign and not h.onBonus and not architect and t.btc==plan.price and not opt.promo and not opt.spans and not opt.k then
+        if useMeasured and (not campaign or campaign==1) and (h.onBonus or 0)==0 and not architect and t.btc==plan.price and not opt.promo and not opt.spans and not opt.k then
             -- Observation is the combined rate, not a second multiplier.
             rate=base*observation.factor;z.observed=observation.factor
         end
@@ -223,7 +235,13 @@ function M.card(c,coin,row,p,h,plan)
                 cooling=math.max(0,cooling-drain*step)
                 if amount>=cap-1e-10 and not z.fill then z.fill=t.h end
                 local price=t[coin]
-                if price then gross=gross+delta*price elseif delta>0 then priced=false end
+                if price then
+                    gross=gross+delta*price
+                    if plan.trace then
+                        local hour=math.ceil(t.h-1e-10)
+                        plan.trace[hour]=(plan.trace[hour] or 0)+delta*price*(num(c.count,1,10000) or 1)
+                    end
+                elseif delta>0 then priced=false end
             end
         end
         if rate then loss=loss+math.max(0,rate*step-delta) else lossKnown=false end
@@ -247,7 +265,7 @@ function M.card(c,coin,row,p,h,plan)
     return z
 end
 local function empty()
-    return {n=0,active=0,low=0,btc={},asc={},rows={},partial=false}
+    return {n=0,active=0,low=0,gpu10=0,large10=0,assumed10=0,auto10=0,btc={},asc={},rows={},partial=false}
 end
 local function merge(dst,z,weight)
     dst.count=(dst.count or 0)+weight
@@ -303,6 +321,12 @@ function M.compute(rows,p,now,opt)
             house.cards[#house.cards+1]=pair
             for _,q in ipairs({house,total}) do
                 q.n=q.n+weight
+                if c.kind=='GPU' and c.level==10 then
+                    q.gpu10=q.gpu10+weight
+                    if pair.btc.cap and pair.btc.cap>=24 then q.large10=q.large10+weight end
+                    if pair.btc.assumed then q.assumed10=q.assumed10+weight end
+                    if pair.btc.capSource=='базовая оценка' then q.auto10=q.auto10+weight end
+                end
                 if active then q.active=q.active+weight end
                 if c.cooling and c.cooling<=(p.threshold or 50) then q.low=q.low+weight end
             end
@@ -325,6 +349,9 @@ function M.compute(rows,p,now,opt)
         total.rows[#total.rows+1]=house
     end
     local gross=M.total(total,'gross')
+    if plan.trace and gross then
+        for h=1,math.ceil(plan.hours) do plan.trace[h]=plan.trace[h-1]+(plan.trace[h] or 0) end
+    else plan.trace=nil end
     if gross and total.cost and not total.costPartial then total.net=gross-total.cost end
     return total
 end
