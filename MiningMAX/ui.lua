@@ -8,9 +8,26 @@ local unpack=unpack or table.unpack
 local W,H=1300,756
 local v,t,d,p,S,origin,ox,oy,colors,tip
 local themeColors={
-    {bg='111319',rail='191C24',panel='20232D',frame='2C303E',hover='343950',ink='F4F5FA',muted='AFB5C9',accent='B7B8FF',good='62E3BB',warn='FFBF6B',bad='FF8A86',border='343946',shadow='0D1017',mark='6660D9',special='35375A',dim='191C25',bar='747AF5',bar2='AFB5FF',track='3A4052',line='B1ADFF',alert='463520',danger='47282E',tag='1C403B',forest='FFFFFF',butterHover='5554C0',segment='44495F'},
+    {bg='090C15',rail='191C24',panel='181D2B',frame='242A3B',hover='343950',ink='F4F5FA',muted='AFB5C9',accent='B7B8FF',good='62E3BB',warn='FFBF6B',bad='FF8A86',border='343946',shadow='0D1017',mark='6660D9',special='35375A',dim='101522',bar='747AF5',bar2='AFB5FF',track='3A4052',line='B1ADFF',alert='463520',danger='47282E',tag='1C403B',forest='FFFFFF',butterHover='5554C0',segment='44495F'},
     {bg='F1F3F9',rail='E8EBF5',panel='FFFFFF',frame='EEF0F6',hover='EBECFF',ink='191D2D',muted='59647A',accent='5049C5',good='00775C',warn='964F00',bad='B02D3C',border='DEE3ED',shadow='E6E9F1',mark='564FC9',special='D8DCF9',dim='F5F7FB',bar='615ED6',bar2='777CE1',track='E0E5F0',line='6153CF',alert='FFF2DC',danger='FFEBEC',tag='D8F5EA',forest='FFFFFF',butterHover='4941B4',segment='FFFFFF'},
 }
+for _,theme in ipairs(themeColors) do
+    theme.mint='74FFD1';theme.sky='5DDCFF';theme.rose='FF89C8';theme.orbit='313654'
+    theme.mist='D6DAF5';theme.night='0E1125'
+end
+local clock,elapsed=0,0
+local function progress(ms,delay)
+    if A.saved.still then return 1 end
+    return 1-(1-math.min(1,math.max(0,(elapsed-(delay or 0))/ms)))^3
+end
+local function tween(key,target)
+    v.effects=v.effects or {}
+    local q=v.effects[key] or {x=target,at=clock}
+    local dt=math.max(0,clock-q.at)
+    q.x=A.saved.still and target or target+(q.x-target)*math.exp(-dt/65)
+    q.at=clock;v.effects[key]=q
+    return q.x
+end
 local palettes={}
 local function appearance(n)
     n=n==2 and 2 or 1
@@ -53,7 +70,7 @@ local function init()
     local ok,err=pcall(function()
         local atlas=i.GetIO().Fonts
         local range=atlas:GetGlyphRangesCyrillic()
-        for _,n in ipairs({15,17,19,21,24,29,38,44}) do
+        for _,n in ipairs({15,17,19,21,24,29,38,44,54}) do
             local file=assets..(n>=21 and 'Inter-Bold.ttf' or 'Inter-Medium.ttf')
             if doesFileExist(file) then fonts[n]=atlas:AddFontFromFileTTF(file,n,nil,range) end
         end
@@ -148,7 +165,7 @@ local function label(x,y,w,s,c,n,align)
         size=i.CalcTextSize(str)
         if size.x<=px(w) or n<=15 or not fonts[n] then break end
         i.PopFont()
-        n=({[44]=38,[38]=29,[29]=24,[24]=21,[21]=19,[19]=17,[17]=15})[n] or 15
+        n=({[54]=44,[44]=38,[38]=29,[29]=24,[24]=21,[21]=19,[19]=17,[17]=15})[n] or 15
     end
     if size.x>px(w) then
         local lo,hi=0,#s
@@ -176,6 +193,7 @@ local function button(id,x,y,w,s,style,h,hint)
     if style~='off' then yes,over=hit(id,x,y,w,h,hint) end
     local bg=style=='main' and (over and 'butterHover' or 'mark') or style=='bad' and 'danger'
         or over and 'hover' or style=='link' and nil or 'frame'
+    if style~='off' then y=y-2*tween('btn'..id,over and 1 or 0) end
     if style~='link' or over then rect(x,y,w,h,bg,11) end
     label(x+6,y+h/2,w-12,s,style=='main' and 'forest' or style=='bad' and 'bad' or style=='link' and 'accent' or style=='off' and 'muted' or 'ink',17,'center')
     return yes
@@ -184,14 +202,14 @@ local function tabs(id,x,y,w,names,current)
     rect(x,y,w,36,'frame',11)
     local a=(w-6)/#names
     local choice=current
+    local sel=x+3+(tween('tab'..id,current)-1)*a
+    rect(sel,y+4,a,30,'shadow',9)
+    rect(sel,y+3,a,30,'segment',9)
     for j,name in ipairs(names) do
         local xx=x+3+(j-1)*a
         local yes,hot=hit(id..j,xx,y+3,a,30)
         if yes then choice=j end
-        if current==j then
-            rect(xx,y+4,a,30,'shadow',9)
-            rect(xx,y+3,a,30,'segment',9)
-        elseif hot then rect(xx,y+3,a,30,'hover',9) end
+        if current~=j and hot then rect(xx,y+3,a,30,'hover',9) end
         label(xx+3,y+18,a-6,name,current==j and 'ink' or hot and 'accent' or 'muted',17,'center')
     end
     return choice
@@ -532,16 +550,48 @@ local function storagePick(x,y,w)
     if hover(x,y,w,36) then tip='Для GPU 10 без данных о хранилище. Авто использует 12 BTC с поправкой на запас. Приоритет у данных игры и настроек конкретной полки или дома.' end
     if pick~=idx then A.p.gpu10Cap=({nil,12,24})[pick];commit() end
 end
+local function arc(cx,cy,r,f,tone)
+    local function point(a)
+        return cx+r*math.sin(a*6.283185),cy-r*math.cos(a*6.283185)
+    end
+    local x,y=point(0)
+    local function path(n,c)
+        local ax,ay=x,y
+        for j=1,math.ceil(n*80) do
+            local bx,by=point(math.min(n,j/80))
+            stroke(ax-(bx-ax)*.2,ay-(by-ay)*.2,bx+(bx-ax)*.2,by+(by-ay)*.2,c,11)
+            ax,ay=bx,by
+        end
+        if n>0 then
+            rect(x-5.5,y-5.5,11,11,c,6)
+            rect(ax-5.5,ay-5.5,11,11,c,6)
+        end
+    end
+    path(1,'orbit')
+    if f then path(math.min(1,f)*progress(840),tone) end
+end
+local function sky()
+    if not picture('aurora',0,0,1060,232) then rect(0,0,1060,232,'night',23) end
+    if not A.saved.still then
+        for k=1,26 do
+            local phase=(k*.618+clock/(4300+k*90))%1
+            local x=411+208*((k*.819)%1)+14*math.sin(phase*6.28)
+            local size=math.sin(phase*3.14159)*(k%3+1)
+            rect(x,209-187*phase,size,size,'mist',2)
+        end
+    end
+end
 local function firstRun()
-    panel(0,0,1060,400)
-    art('mining_rack',646,10,376)
-    label(42,57,478,'ARIZONA RP     /     MININGMAX  6','accent',17)
-    label(39,128,625,'Сколько принесут','ink',44)
-    label(39,179,625,'фермы за сутки?','ink',44)
-    label(42,239,600,'Проверим карты, заполнение полок и курс BTC.','muted',19)
-    label(42,268,603,'Проверка оставит все монеты на месте.','muted',19)
-    if button('first',42,313,230,'Проверить фермы','main',48) then A.scanNow(true) end
-    label(296,338,304,'Нужна игровая флешка','muted')
+    sky()
+    label(38,52,425,'MININGMAX    /    ARIZONA RP','mist',17)
+    label(35,115,542,'Мои фермы','forest',54)
+    label(38,180,425,'Доход, запасы и состояние карт','mist',21)
+    for k,c in ipairs({'mint','sky','rose'}) do arc(873,116,88-16*(k-1),1,c) end
+    icon('cpu',852,95,42,true)
+    panel(0,248,1060,151)
+    label(30,294,660,'Начни с проверки ферм','ink',29)
+    label(30,349,698,'Нужна игровая флешка. Проверка оставит монеты на полках.','muted',19)
+    if button('first',779,296,247,'Проверить фермы','main',52) then A.scanNow(true) end
     panel(0,416,643,242)
     panel(659,416,401,242)
     label(28,459,565,'Как часто собираешь монеты?','ink',24)
@@ -554,12 +604,12 @@ local function firstRun()
     label(686,592,351,'используем выбранное значение.','muted')
 end
 local function comparison(day)
-    local x,y,w,h=27,171,544,115
+    local x,y,w,h=24,317,526,88
     local a,b=day.plan.trace,t.plan.trace
     if not (a or b) or t.stale or t.partial then
         rect(x,y-8,625,h+25,'dim',14)
         label(x,y+36,625,incomeProblem(t,day),'warn',21,'center')
-        if button('diagnose',x+174,y+67,277,'Открыть сигналы','link') then go(8) end
+        if button('diagnose',x+174,y+51,277,'Открыть сигналы','link') then go(8) end
         return
     end
     local top=math.max(a and a[24] or 0,b and b[24] or 0)
@@ -576,17 +626,21 @@ local function comparison(day)
     end
     local function line(values,tone,lineWidth,shade)
         if not values then return end
-        if shade and d.AddQuadFilled then
-            local tint=mix('panel',tone,.115)
-            for k=1,24 do
-                d:AddQuadFilled(pt(X(k-1),Y(values[k-1])),pt(X(k),Y(values[k])),pt(X(k),y+h),pt(X(k-1),y+h),tint)
+        local endAt=24*progress(780)
+        local tint=shade and mix('panel',tone,.115)
+        local ex,ey=x,y+h
+        for k=1,math.ceil(endAt) do
+            local q=math.min(endAt,k)
+            local xx=X(q)
+            local yy=Y(values[k-1]+(values[k]-values[k-1])*(q-k+1))
+            if tint and d.AddQuadFilled then
+                d:AddQuadFilled(pt(ex,ey),pt(xx,yy),pt(xx,y+h),pt(ex,y+h),tint)
             end
+            stroke(ex,ey,xx,yy,tone,lineWidth)
+            ex,ey=xx,yy
         end
-        for k=1,24 do
-            stroke(X(k-1),Y(values[k-1]),X(k),Y(values[k]),tone,lineWidth)
-        end
-        rect(X(24)-6,Y(values[24])-6,12,12,'panel',6)
-        rect(X(24)-4,Y(values[24])-4,8,8,tone,4)
+        rect(ex-7,ey-7,14,14,mix('panel',tone,.3),7)
+        rect(ex-4,ey-4,8,8,tone,4)
     end
     line(a,'good',3,true)
     if b and (not a or math.abs(b[24]-a[24])>.01) then line(b,'line',2.4) end
@@ -613,42 +667,43 @@ local function breakdown(day)
         {'Добыча за 24 ч',not t.partial and coinText(day,'gain') or '—','Без текущего запаса'}
     }) do
         local x=24+(j-1)*258
-        if j>1 then stroke(x-14,489,x-14,561,'border') end
-        label(x,493,235,cell[1],'muted')
-        label(x,525,235,cell[2],j==4 and 'good' or 'ink',21)
-        label(x,555,235,cell[3],'muted',15)
+        if j>1 then stroke(x-14,519,x-14,594,'border') end
+        label(x,530,235,cell[1],'muted')
+        label(x,557,235,cell[2],j==4 and 'good' or 'ink',21)
+        label(x,584,235,cell[3],'muted',15)
     end
-    stroke(24,580,1035,580,'border')
-    label(24,613,750,bonusNote,'muted',15)
-    if button('steps',802,595,233,'Разобрать по картам','link') then devices(nil) end
+    stroke(24,602,1035,602,'border')
+    label(24,629,750,bonusNote,'muted',15)
+    if button('steps',802,611,233,'Разобрать по картам','link') then devices(nil) end
 end
 local function homeList(day)
     local rows=ranked(t.rows)
-    if #rows>4 then
-        local a,b=pages('front',#rows,4,836,426,199)
-        local slice={}
-        for j=a,b do slice[#slice+1]=rows[j] end
-        rows=slice
-    elseif button('allFarms',849,423,186,'Все фермы  >','link') then go(2) end
-    for j,c in ipairs({{25,124,'Дом'},{151,90,'Работают'},{279,152,'Запас BTC'},{446,167,'До заполнения'},{626,176,'Без сбора'},{828,183,'За сутки'}}) do
-        label(c[1],483,c[2],c[3],'muted',15,j==1 and 'left' or 'right')
-    end
-    for j,r in ipairs(rows) do
-        local cy=517+39*(j-1)
-        local yes,hot=hit('frontFarm'..r.id,13,cy-18,1034,36,'Карты дома #'..r.id)
-        if hot then rect(13,cy-18,1034,36,'hover',9) end
+    local a,b=1,#rows
+    if #rows>3 then a,b=pages('front',#rows,3,830,474,205)
+    elseif button('allFarms',870,469,165,'Все фермы  >','link') then go(2) end
+    for j=a,b do
+        local r=rows[j]
+        local w=math.floor(1032/(b-a+1))-9
+        local x=18+(w+9)*(j-a)
+        local yes,hot=hit('frontFarm'..r.id,x,514,w,131,'Дом #'..r.id..'   /   Без сбора '..incomeTable(r,r)..'   /   До заполнения '..limitText(r))
+        local y=517-4*tween('farm'..r.id,hot and 1 or 0)
+        rect(x,y,w,124,hot and 'hover' or 'dim',16)
         local _,tone=status(r)
-        rect(26,cy-4,8,8,tone,4)
-        label(45,cy,98,'#'..r.id,'ink',17)
-        label(151,cy,90,r.active..' / '..r.n,'ink',17,'right')
-        local stock,cap=M.value(r.btc,'held'),M.value(r.btc,'cap')
-        local filled=stock and cap and cap>0 and stock/cap
-        if filled then meter(277,cy-3,81,filled,filled>=.85 and 'warn' or 'accent') end
-        label(364,cy,67,filled and num(filled*100,'%',1) or '—','ink',15,'right')
-        label(446,cy,167,limitText(r),r.fill and r.fill<1 and 'warn' or 'ink',17,'right')
-        label(626,cy,176,incomeTable(r,r),'muted',17,'right')
-        label(828,cy,183,incomeTable(r,day.byHouse[r.id]),t.stale and 'muted' or 'good',17,'right')
-        label(1017,cy,21,'>','muted',15,'right')
+        rect(x+15,y+20,9,9,tone,5)
+        label(x+32,y+24,130,'Дом #'..r.id,'ink',17)
+        label(x+165,y+24,w-181,r.active..' / '..r.n..' в работе','muted',15,'right')
+        label(x+15,y+59,w-30,incomeTable(r,day.byHouse[r.id]),'ink',24)
+        local n=math.min(40,#r.cards)
+        local step=(w-30)/math.max(1,n)
+        for k=1,n do
+            local c=r.cards[k]
+            local color=not c.active and 'bad' or c.raw.cooling and c.raw.cooling<=A.saved.warningAt and 'warn' or 'good'
+            local h=5+16*progress(360,k*12)
+            rect(x+15+step*(k-1),y+105-h,step-3,h,color,3)
+            if hover(x+15+step*(k-1),y+78,step,32) then
+                tip='Карта '..k..'    '..c.raw.kind..' '..c.raw.level..'   /   ОЖ '..num(c.raw.cooling,'%',1)
+            end
+        end
         if yes then devices(r.id) end
     end
 end
@@ -658,61 +713,57 @@ local function home()
     local day=A.income()
     local high,low=M.total(day,'gross'),M.total(t,'gross')
     local journal=A.recent()
-    panel(0,0,684,392)
-    rect(26,30,10,10,'good',5)
-    label(45,35,353,'Прогноз за 24 ч до расходов','ink',19)
-    label(23,83,393,high and money(high) or incomeProblem(t,day),high and 'ink' or 'warn',high and 44 or 21)
-    label(27,128,364,not day.partial and coinText(day,'gain') or '—','good',19)
-    stroke(419,26,419,136,'border')
-    rect(445,30,10,10,'line',5)
-    label(464,35,198,'Без сбора за 24 ч','muted',17)
-    label(443,83,224,money(low),'line',29)
-    local diff=high and low and high-low
-    label(445,128,214,diff and math.abs(diff)>.5 and 'Разница  '..money(math.abs(diff)) or diff and 'Одинаковый доход' or 'Нет сравнения','muted',15)
-    comparison(day)
-    label(26,355,150,'Режим сбора','muted',17)
-    schedulePick(181,337,476)
-    panel(700,0,360,392)
-    label(723,34,205,'Оборудование','ink',21)
-    label(722,80,224,t.active..' / '..t.n,'ink',38)
-    label(724,117,231,'Работает по снимку','muted',15)
-    art('gpu',922,4,126)
-    local click=hit('allHardware',715,8,327,125,'Открыть карту оборудования')
-    if click then devices(nil) end
-    stroke(723,142,1036,142,'border')
-    local see10,hot10=hit('only10',717,149,326,34,'Показать GPU 10 уровня')
-    if hot10 then rect(717,149,326,34,'hover',9) end
-    if see10 then devices(nil);v.cat=5 end
-    kv(724,168,313,'GPU 10 уровня',fmt(t.gpu10),'ink',.68)
-    kv(724,199,313,'Лимит от 24 BTC',t.large10..(t.assumed10>0 and ' (оценка)' or ''),'accent',.61)
-    if hover(724,181,313,34) then tip='По расчёту. Лимитов GPU 10 по косвенным признакам или по умолчанию — '..t.assumed10 end
-    label(724,237,313,t.auto10>0 and 'Оценка 12 BTC для '..t.auto10..' GPU 10' or 'Если лимит GPU 10 не виден',t.auto10>0 and 'warn' or 'muted',15)
-    storagePick(723,255,313)
-    stroke(723,310,1036,310,'border')
-    if hit('quickRate',716,315,326,36,'Множитель '..factorText(t.plan)..' / '..t.plan.source..'. Открыть курс и замеры') then go(4) end
-    kv(724,335,313,'Курс BTC',money(t.plan.price),'ink',.43)
-    if hit('quickFull',716,352,326,35,'Открыть заполненные полки или отсортировать дома по сроку') then
-        if t.fill==0 then devices(nil);v.filter=5
-        else go(2);v.order=3;v.fields.find=nil;v.pageAt.houses=1;v.focusHouse=nil end
+    sky()
+    label(32,38,413,'ПРОГНОЗ   /   24 ЧАСА ДО РАСХОДОВ','mist',15)
+    label(29,91,460,high and money(high) or incomeProblem(t,day),'forest',high and 54 or 21)
+    label(33,143,412,not day.partial and coinText(day,'gain') or '—','mint',21)
+    label(33,193,393,'Без сбора   '..money(low),'mist',19)
+    local held,cap=M.value(t.btc,'held'),M.value(t.btc,'cap')
+    local used=held and cap and cap>0 and held/cap or nil
+    for j,row in ipairs({{'Работают',t.active..' / '..t.n,t.active/t.n,'mint','allHardware'},
+        {'Запас BTC',num(used and used*100,'%',1),used,'sky','quickFull'},
+        {'Мин. ОЖ',num(t.cool,'%',1),t.cool and t.cool/100,'rose','coolMin'}}) do
+        local y=53+(j-1)*63
+        local yes,hot=hit(row[5],831,y-26,214,55)
+        arc(733,116,88-(j-1)*16+(hot and 2 or 0),row[3],row[4])
+        rect(840,y-13,8,8,row[4],4)
+        label(860,y-9,173,row[1],'mist',15)
+        label(860,y+16,175,row[2],row[4],21)
+        if yes then
+            if j==2 and t.fill~=0 then go(2);v.order=3;v.fields.find=nil;v.pageAt.houses=1
+            else devices(nil);v.filter=({1,5,3})[j] end
+        end
     end
-    kv(724,367,313,'До заполнения',limitText(t),t.fill and t.fill<1 and 'warn' or 'accent',.47)
-    panel(0,407,1060,251)
-    v.front=tabs('frontTab',22,423,404,{'По домам','Как считается','Выплаты'},v.front or 1)
+    icon('cpu',712,95,42,true)
+    panel(0,245,658,202)
+    panel(671,245,389,202)
+    schedulePick(216,260,421)
+    label(23,278,189,'Режим сбора','ink',19)
+    comparison(day)
+    if hit('only10',684,253,355,39,'Открыть GPU 10') then devices(nil);v.cat=5 end
+    label(693,275,138,'GPU 10    '..t.gpu10,'ink',19)
+    label(833,275,205,'От 24 BTC    '..t.large10,'muted',17,'right')
+    label(693,309,342,t.auto10>0 and 'Оценка 12 BTC для '..t.auto10..' GPU 10' or 'Если лимит GPU 10 не виден',t.auto10>0 and 'warn' or 'muted',15)
+    storagePick(692,327,346)
+    if hit('quickRate',686,368,355,37,'Курс и замеры') then go(4) end
+    kv(694,388,341,'Курс BTC',money(t.plan.price),'accent')
+    kv(694,420,341,'До заполнения',limitText(t),t.fill and t.fill<1 and 'warn' or 'ink')
+    panel(0,460,1060,198)
+    v.front=tabs('frontTab',18,470,410,{'По домам','Как считается','Выплаты'},v.front or 1)
     if v.front==1 then
-        if day.net then label(439,441,388,'После расходов   '..money(day.net),day.net>=0 and 'good' or 'bad',17,'center')
-        elseif button('expenses',457,423,330,'Указать расходы','link') then go(9);v.sub=5 end
+        if day.net then label(439,488,380,'После расходов   '..money(day.net),day.net>=0 and 'good' or 'bad',17,'center')
+        elseif button('expenses',457,470,330,'Указать расходы','link') then go(9);v.sub=5 end
         homeList(day)
     elseif v.front==2 then
-        if button('scenario',799,423,236,'Сценарии сбора  >','link') then openCollection(nil) end
+        if button('scenario',799,470,236,'Сценарии сбора  >','link') then openCollection(nil) end
         breakdown(day)
     else
-        if button('toLog',819,423,216,'Открыть журнал  >','link') then ledger(nil) end
-        stat(26,508,245,'Сбор за 24 ч',coinJournal(journal),'good',24)
-        stat(285,508,239,'По курсам при сборе',money(journal.cash),'ink')
-        stat(544,508,243,'На полках',not t.partial and coinText(t,'held') or '—','ink')
-        stat(803,508,230,'Прогноз за вычетом затрат',money(day.net),'accent')
-        stroke(24,579,1034,579,'border')
-        label(25,612,1006,journal.unpriced and 'У части выплат нет курса на момент сбора. Их стоимость не подставляем.' or 'Журнал учитывает подтверждённые выплаты. В прогноз входит только новая добыча.','muted')
+        if button('toLog',819,470,216,'Открыть журнал  >','link') then ledger(nil) end
+        stat(26,546,245,'Сбор за 24 ч',coinJournal(journal),'good',24)
+        stat(285,546,239,'По курсам при сборе',money(journal.cash),'ink')
+        stat(544,546,243,'На полках',not t.partial and coinText(t,'held') or '—','ink')
+        stat(803,546,230,'Прогноз после затрат',money(day.net),'accent')
+        label(25,622,1006,journal.unpriced and 'У части выплат нет курса на момент сбора.' or 'Журнал учитывает подтверждённые выплаты. В прогноз входит только новая добыча.','muted')
     end
 end
 local function fields(prefix,obj,defs,x,y,w,step)
@@ -1622,7 +1673,7 @@ local function settings()
         if zoom~=(A.saved.zoom or 2) then A.saved.zoom=zoom;A.save() end
         label(27,362,517,'Если окно не помещается, масштаб подстроится под экран.','muted')
         if button('compact',26,414,515,A.saved.compact and 'Компактное окно включено' or 'Компактное окно выключено') then A.saved.compact=not A.saved.compact;A.save() end
-        label(26,558,518,'MiningMAX    6.0','accent',21)
+        label(26,558,518,'MiningMAX    7.0','accent',21)
         label(26,598,518,'Авторы исходной версии   JustFedot, @exquown','muted')
         panel(571,94,460,526,'dim')
         label(597,137,410,'Быстрые команды','ink',24)
@@ -1719,7 +1770,7 @@ local function settings()
         end
         if button('copy',24,564,519,'Скопировать отчёт без данных аккаунта','main',45) then
             local day=A.income()
-            local lines={'MiningMAX 6.0','cards='..t.n,'active='..t.active,'gpu10='..t.gpu10,'cap24plus='..t.large10,'assumed10='..t.assumed10,
+            local lines={'MiningMAX 7.0','cards='..t.n,'active='..t.active,'gpu10='..t.gpu10,'cap24plus='..t.large10,'assumed10='..t.assumed10,
                 'quote='..fmt(t.plan.price),'k='..fmt(t.plan.k,8),'source='..t.plan.method,'measured='..(day.measured or 0),'stepSec='..t.plan.step,
                 'collectHours='..(day.cadence==0 and 'before-full' or day.cadence),'daily='..money(M.total(day,'gross')),
                 'without='..money(M.total(t,'gross')),'net='..money(day.net),'partial='..tostring(t.partial),'invalid='..A.db.bad}
@@ -1831,55 +1882,41 @@ function U.key(msg,k)
     return false
 end
 local function navigation()
-    rect(0,0,202,H,'rail',20)
-    rect(26,0,176,H,'rail')
-    stroke(201,0,201,H,'border')
-    rect(20,25,37,37,'mark',11)
-    for k=0,2 do
-        rect(28+8*k,43-5*k,5,11+5*k,'forest',2.5)
-    end
-    label(67,44,130,'MiningMAX','ink',21)
+    panel(16,16,88,724)
+    rect(36,35,48,48,'mark',15)
+    for k=0,2 do rect(47+10*k,57-6*k,6,14+6*k,'forest',3) end
     local targets=#notices()
-    local headers={[1]='Майнинг',[4]='Данные',[8]='Система'}
-    local y=91
+    local function pos(j) return 106+(j-1)*53+(j>=4 and 16 or 0)+(j>=8 and 16 or 0) end
+    local yy=tween('dock',pos(v.page))
+    rect(29,yy,62,47,'special',16)
+    rect(17,yy+13,4,21,'accent',2)
     for j,txt in ipairs(tabsList) do
-        if headers[j] then
-            label(23,y+4,157,headers[j],'muted',15)
-            y=y+22
-        end
-        local yes,hot=hit('nav'..j,12,y,177,42,txt..'   Ctrl+'..j)
+        local y=pos(j)
+        if j==4 or j==8 then stroke(35,y-11,85,y-11,'border') end
+        local yes,hot=hit('nav'..j,26,y,68,46,txt..'   Ctrl+'..j)
         if yes then go(j) end
-        local chosen=v.page==j
-        if chosen or hot then rect(12,y,177,42,chosen and 'special' or 'frame',11) end
-        icon(icons[j],24,y+10,22,chosen)
-        label(58,y+21,j==8 and 92 or 123,txt,chosen and 'accent' or 'ink',17)
-        if j==8 and targets>0 then
-            rect(151,y+10,27,22,'alert',9)
-            label(151,y+21,27,targets>99 and '99+' or targets,'warn',15,'center')
-        end
-        y=y+45+(headers[j+1] and 21 or 0)
+        local size=25+5*tween('nav'..j,hot and 1 or 0)
+        icon(icons[j],60-size/2,y+23-size/2,size,v.page==j)
+        if j==8 and targets>0 then rect(73,y+3,10,10,'warn',5) end
     end
-    stroke(21,620,181,620,'border')
-    local journal=A.recent()
-    label(22,647,158,'Сбор за 24 часа','muted',15)
-    label(22,675,160,coinJournal(journal),journal.count>0 and 'good' or 'ink',19)
-    if hit('recent',13,629,176,64,'Записи о выплатах за последние сутки') then go(6) end
-    local mode=tabs('quickTheme',15,702,171,{'Тёмная','Светлая'},A.cfg.theme)
-    if A.cfg.theme~=mode then A.theme(mode) end
+    if button('motion',27,631,66,A.saved.still and 'Выкл' or 'FX','link',39,'Эффекты движения') then A.saved.still=not A.saved.still;A.save() end
+    if button('themeFlip',25,684,70,A.cfg.theme==1 and 'Свет' or 'Тьма',nil,36,'Сменить тему') then A.theme(3-A.cfg.theme) end
 end
 local function drawInner(dash)
     local busy=A.scan.stage or A.scan.requested
     if A.db then t=A.summary() else t=nil end
     local wide=dash and A.db and not busy
     if wide then navigation() end
-    local x=wide and 224 or 58
+    local x=wide and 126 or 58
     label(x,41,261,wide and tabsList[v.page] or busy and 'Проверка ферм' or 'Управление','ink',29)
     label(x+271,42,265,A.server or 'Arizona RP','muted',17)
     local stateText=not A.snap and 'Нет снимка' or t and t.stale and 'Снимок устарел' or t and t.partial and 'Неполный снимок' or 'Обновлено'
     if A.snap then stateText=stateText..'   '..ts(A.snap.time,'%H:%M:%S') end
     if A.db and (A.db.failed or A.db.readonly or A.cfgWarning) then stateText='Проверьте хранилище' end
     local tone=stateText:find('^Обновлено') and 'muted' or 'warn'
-    label(782,42,260,stateText,tone,15,'right')
+    local shift=dash and 100 or 0
+    label(782-shift,42,260,stateText,tone,15,'right')
+    ox=-shift
     if wide then
         if button('refresh',1067,22,155,'Обновить','main',39,'Проверить фермы   Ctrl+R') then A.scanNow(true);return end
     elseif not dash then label(1059,41,165,'Игровое окно','muted',17,'center') end
@@ -1887,6 +1924,7 @@ local function drawInner(dash)
     rect(1242,23,36,36,over and 'danger' or 'frame',18)
     stroke(1255,36,1265,46,over and 'bad' or 'muted',2)
     stroke(1265,36,1255,46,over and 'bad' or 'muted',2)
+    ox=0
     if dismiss then
         if A.work.on or busy then A.cancel('Операция отменена.')
         elseif dash then A.scan.open.v=false else v.settings=false;A.close() end
@@ -1895,9 +1933,12 @@ local function drawInner(dash)
     if not A.db then label(0,366,W,'Ожидание подключения к серверу','warn',24,'center');return end
     v.invalid=false
     if dash then
-        ox=222;oy=82
+        local key=tostring(v.page)..tostring(busy)..tostring(v.detail)..tostring(A.snap)..tostring(v.edit)
+        if key~=v.scene or not v.lastDraw or clock-v.lastDraw>400 or clock<v.lastDraw then v.scene=key;v.enter=clock end
+        v.lastDraw=clock;elapsed=clock-v.enter
+        ox=122;oy=82+9*(1-progress(260))
         if busy then
-            ox=120
+            ox=70
             panel(0,0,1060,658)
             local s=A.scan
             local done=#s.rows+(s.empty or 0)+(s.basement or 0)+(s.unknown or 0)
@@ -1926,6 +1967,8 @@ local function drawInner(dash)
 end
 function U.draw()
     v=state();p=appearance(A.cfg.theme);tip=nil;colors={}
+    clock=getGameTimer()
+    W=A.scan.open.v and 1200 or 1300
     local sw,sh=getScreenResolution()
     local z=({.9,1,1.1,1.25})[A.saved.zoom or 2] or 1
     S=math.max(.15,math.min(z*(A.saved.compact and .88 or 1),(sw-12)/W,(sh-12)/H))
@@ -1941,7 +1984,7 @@ function U.draw()
     local f=i.WindowFlags
     local dash=A.scan.open.v
     local nativeCount=nativeTheme()
-    i.Begin('##MiningMAX6',dash and A.scan.open or A.windows.dialog,f.NoTitleBar+f.NoResize+f.NoCollapse+(f.NoScrollbar or 0)+(f.NoScrollWithMouse or 0))
+    i.Begin('##MiningMAX7',dash and A.scan.open or A.windows.dialog,f.NoTitleBar+f.NoResize+f.NoCollapse+(f.NoScrollbar or 0)+(f.NoScrollWithMouse or 0))
     if i.SetWindowFontScale then i.SetWindowFontScale(S) end
     if fonts[17] then i.PushFont(fonts[17]) end
     ox=0;oy=0;cursor(0,0)
@@ -1951,7 +1994,7 @@ function U.draw()
     i.End()
     if nativeCount>0 then i.PopStyleColor(nativeCount) end
     if not ok then
-        print('[MiningMAX 6 / UI] '..tostring(err))
+        print('[MiningMAX 7 / UI] '..tostring(err))
         if dash then A.scan.open.v=false else A.close() end
         A.say('Ошибка панели. Подробности в moonloader.log.')
     end

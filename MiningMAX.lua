@@ -1,15 +1,15 @@
 script_author('JustFedot')
 script_name('MiningMAX')
-script_version('6.0.0')
+script_version('7.0.0')
 -- Original author: JustFedot. Interface revision: @exquown.
 
 -- Load the native dependencies once. Keep the error visible even before spawning.
 local function bootFailure(part,err)
-    print('[MiningMAX 6 / load] '..part..' - '..tostring(err))
+    print('[MiningMAX 7 / load] '..part..' - '..tostring(err))
     function main()
         if not (isSampAvailable and sampAddChatMessage) then return end
         repeat wait(200) until isSampAvailable()
-        sampAddChatMessage('{FFF0B3}MiningMAX 6 {FFFFFF}Не загружен. Проверьте '..part..' и moonloader.log.',-1)
+        sampAddChatMessage('{FFF0B3}MiningMAX 7 {FFFFFF}Не загружен. Проверьте '..part..' и moonloader.log.',-1)
     end
 end
 local ok,err=pcall(require,'moonloader')
@@ -139,7 +139,7 @@ cfg.theme=tonumber(cfg.theme)==2 and 2 or 1
 A.saved.warningAt=P.finite(A.saved.warningAt,1,99) and A.saved.warningAt or 30
 local function save()
     for k,v in pairs(cfg) do A.saved[k]=v end
-    A.saved.miningMaxVersion=6
+    A.saved.miningMaxVersion=7
     local ok,wrote=pcall(A.store.save,configPath,A.saved)
     if not ok or not wrote then
         A.cfgWarning=true
